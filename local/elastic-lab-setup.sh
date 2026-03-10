@@ -1,20 +1,24 @@
-#!/bin/bash
 
 set -e
 
 ELASTIC_PASSWORD="ElasticLab@123"
-KIBANA_PASSWORD="KibanaSystem@123"
 ENCRYPTION_KEY="Qf7mK9x2Zp4Lr8Vt6Ws3Yn5Hd0Bj1UaE"
 
-echo "Setting vm.max_map_count"
-sudo sysctl -w vm.max_map_count=262144
+LAB_DIR="$HOME/elastic-lab"
 
-mkdir -p ~/elastic-lab
-cd ~/elastic-lab
+echo "================================="
+echo "Elastic Stack Local Lab Setup"
+echo "================================="
 
-echo "Creating docker-compose.yml"
+mkdir -p $LAB_DIR
+cd $LAB_DIR
 
-cat <<EOF > docker-compose.yml
+echo "Setting kernel parameter..."
+sudo sysctl -w vm.max_map_count=262144 >/dev/null
+
+echo "Creating docker-compose.yml..."
+
+cat > docker-compose.yml <<'EOF'
 version: "3.8"
 
 services:
@@ -31,8 +35,6 @@ services:
       - "9200:9200"
     volumes:
       - esdata:/usr/share/elasticsearch/data
-    networks:
-      - elastic
 
   kibana:
     image: docker.elastic.co/kibana/kibana:8.12.2
@@ -46,47 +48,43 @@ services:
       - xpack.encryptedSavedObjects.encryptionKey=${ENCRYPTION_KEY}
     ports:
       - "5601:5601"
-    networks:
-      - elastic
-
-  fleet-server:
-    image: docker.elastic.co/beats/elastic-agent:8.12.2
-    container_name: fleet-server
-    depends_on:
-      - kibana
-    environment:
-      - FLEET_SERVER_ENABLE=1
-      - FLEET_SERVER_ELASTICSEARCH_HOST=http://elasticsearch:9200
-      - ELASTICSEARCH_USERNAME=elastic
-      - ELASTICSEARCH_PASSWORD=${ELASTIC_PASSWORD}
-      - KIBANA_HOST=http://kibana:5601
-    ports:
-      - "8220:8220"
-    networks:
-      - elastic
-
-networks:
-  elastic:
 
 volumes:
   esdata:
 EOF
 
+echo "Cleaning old containers..."
+
+docker-compose down --remove-orphans 2>/dev/null || true
+docker rm -f elasticsearch kibana 2>/dev/null || true
 
 echo "Starting Elasticsearch..."
 
 docker-compose up -d elasticsearch
 
-echo "Waiting for Elasticsearch to be ready..."
+echo "Waiting for Elasticsearch to start..."
 
-until curl -s http://localhost:9200 >/dev/null; do
+until curl -s -u elastic:$ELASTIC_PASSWORD http://localhost:9200 >/dev/null
+do
+  echo "Waiting..."
   sleep 5
 done
 
-echo "Setting kibana_system password..."
+echo "Elasticsearch is ready."
 
-docker exec elasticsearch \
-bin/elasticsearch-reset-password -u kibana_system -i "${KIBANA_PASSWORD}"
+echo "Generating kibana_system password..."
+
+KIBANA_PASSWORD=$(docker exec elasticsearch \
+bin/elasticsearch-reset-password -u kibana_system -b | grep "New value" | awk '{print $3}')
+echo "Password generated."
+
+echo "Creating .env file..."
+
+cat > .env <<EOF
+ELASTIC_PASSWORD=$ELASTIC_PASSWORD
+KIBANA_PASSWORD=$KIBANA_PASSWORD
+ENCRYPTION_KEY=$ENCRYPTION_KEY
+EOF
 
 echo "Starting Kibana..."
 
@@ -94,20 +92,28 @@ docker-compose up -d kibana
 
 echo "Waiting for Kibana..."
 
-sleep 40
-
-echo "Starting Fleet Server..."
-
-docker-compose up -d fleet-server
+sleep 20
 
 echo ""
-echo "===================================="
-echo "Elastic Stack Lab Ready"
+echo "================================="
+echo "Elastic Stack Ready"
+echo "================================="
 echo ""
-echo "Kibana: http://localhost:5601"
-echo "Fleet:  http://localhost:8220"
+echo "Kibana:"
+echo "http://localhost:5601"
 echo ""
-echo "Login:"
-echo "User: elastic"
-echo "Pass: ${ELASTIC_PASSWORD}"
-echo "===================================="
+echo "Elastic login:"
+echo "username: elastic"
+echo "password: $ELASTIC_PASSWORD"
+echo ""
+echo "kibana_system password saved in:"
+echo "$LAB_DIR/.env"
+echo ""
+
+
+
+
+
+
+
+
